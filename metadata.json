@@ -6,6 +6,7 @@
                 "Name": "Isaak Beitzel"
             }
         ],
+        "BugReportUrl": "https://github.com/isg64/Antigravity-Usage-Plasmoid/issues",
         "Category": "System Information",
         "Description": "Displays Antigravity (agy) CLI quota usage bars from a clickable taskbar icon",
         "EnabledByDefault": true,
@@ -14,7 +15,7 @@
         "License": "MIT",
         "Name": "Antigravity Usage",
         "Version": "1.0.0",
-        "Website": "https://antigravity.google"
+        "Website": "https://github.com/isg64/Antigravity-Usage-Plasmoid.git"
     },
     "X-Plasma-API-Minimum-Version": "6.0",
     "X-Plasma-NotificationArea": "true",
