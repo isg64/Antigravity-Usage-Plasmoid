@@ -14,7 +14,7 @@
         "Id": "com.antigravity.usage",
         "License": "MIT",
         "Name": "Antigravity Usage",
-        "Version": "1.0.0",
+        "Version": "1.1.0",
         "Website": "https://github.com/isg64/Antigravity-Usage-Plasmoid.git"
     },
     "X-Plasma-API-Minimum-Version": "6.0",

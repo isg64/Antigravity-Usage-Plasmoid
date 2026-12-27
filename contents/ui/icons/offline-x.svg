@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+  <path
+     d="M 1.707,1 L 1,1.707 L 4.293,5 L 1,8.293 L 1.707,9 L 5,5.707 L 8.293,9 L 9,8.293 L 5.707,5 L 9,1.707 L 8.293,1 L 5,4.293 Z"
+     fill="currentColor" />
+</svg>

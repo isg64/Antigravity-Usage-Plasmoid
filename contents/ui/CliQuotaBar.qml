@@ -10,7 +10,7 @@ RowLayout {
 
     property real fraction: 1.0
     property bool disabled: false
-    property int renderMode: 0          // 0 = Segmented CLI blocks ([██░░]), 1 = Pure Unicode text
+    property int renderMode: 0          // 0 = Default CLI bar (smooth), 1 = Segmented CLI blocks, 2 = Unicode glyphs
     property int decimalPlaces: 2
 
     readonly property int clampedDecimals: Math.max(0, Math.min(3, decimalPlaces))
@@ -22,9 +22,9 @@ RowLayout {
 
     spacing: Math.round(Kirigami.Units.smallSpacing * 1.25)
 
-    // Mode 0: Crisp graphical terminal-proportioned [██████████░░] blocks
+    // Mode 1: Crisp graphical segmented [█ █ ░ ░] blocks
     RowLayout {
-        visible: barRoot.renderMode === 0
+        visible: barRoot.renderMode === 1
         Layout.fillWidth: true
         spacing: 2
 
@@ -82,10 +82,10 @@ RowLayout {
         }
     }
 
-    // Mode 1: Literal Unicode block characters ([██████████░░]) matching terminal TUI output
+    // Mode 2: Literal Unicode block characters ([██████████░░]) matching terminal TUI output
     PlasmaComponents.Label {
         id: unicodeBarLabel
-        visible: barRoot.renderMode === 1
+        visible: barRoot.renderMode === 2
         Layout.fillWidth: true
         font.family: "monospace"
         font.pixelSize: Kirigami.Theme.defaultFont.pixelSize
@@ -109,6 +109,74 @@ RowLayout {
             + "\u2591".repeat(emptyCount)
             + "</span>"
             + "<span style='opacity:0.6'>]</span>"
+    }
+
+    // Mode 0 (Default): Smooth continuous gradual CLI bar inside [ ] matching agy /usage
+    RowLayout {
+        visible: barRoot.renderMode === 0
+        Layout.fillWidth: true
+        spacing: 2
+
+        PlasmaComponents.Label {
+            text: "["
+            font.family: "monospace"
+            font.bold: true
+            opacity: 0.55
+        }
+
+        Rectangle {
+            id: smoothTrack
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.max(14, Math.round(Kirigami.Units.gridUnit * 0.82))
+            radius: 2
+            clip: true
+            color: Qt.rgba(Kirigami.Theme.textColor.r,
+                           Kirigami.Theme.textColor.g,
+                           Kirigami.Theme.textColor.b, 0.14)
+            border.width: 1
+            border.color: Qt.rgba(Kirigami.Theme.textColor.r,
+                                  Kirigami.Theme.textColor.g,
+                                  Kirigami.Theme.textColor.b, 0.08)
+
+            Rectangle {
+                id: smoothFill
+                anchors.left: parent.left
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                width: barRoot.disabled ? 0 : Math.round(parent.width * barRoot.clampedFraction)
+                radius: parent.radius
+
+                gradient: Gradient {
+                    orientation: Gradient.Horizontal
+                    GradientStop {
+                        position: 0.0
+                        color: Qt.darker(barRoot.barColor, 1.08)
+                    }
+                    GradientStop {
+                        position: 0.75
+                        color: barRoot.barColor
+                    }
+                    GradientStop {
+                        position: 1.0
+                        color: Qt.lighter(barRoot.barColor, 1.12)
+                    }
+                }
+
+                Behavior on width {
+                    NumberAnimation {
+                        duration: Kirigami.Units.longDuration
+                        easing.type: Easing.OutCubic
+                    }
+                }
+            }
+        }
+
+        PlasmaComponents.Label {
+            text: "]"
+            font.family: "monospace"
+            font.bold: true
+            opacity: 0.55
+        }
     }
 
     TextMetrics {

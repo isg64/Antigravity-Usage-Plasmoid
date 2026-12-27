@@ -26,7 +26,7 @@
             <max>86400</max>
         </entry>
         <entry name="barRenderMode" type="Int">
-            <label>Bar rendering style (0 = Segmented CLI blocks, 1 = Unicode characters)</label>
+            <label>Bar rendering style (0 = Default CLI bar, 1 = Segmented CLI blocks, 2 = Unicode characters)</label>
             <default>0</default>
         </entry>
         <entry name="decimalPlaces" type="Int">

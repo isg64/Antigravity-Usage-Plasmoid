@@ -125,7 +125,82 @@ function formatRelativeAge(tsMs, nowMs) {
     var mins = Math.floor(diffSec / 60);
     if (mins < 60) return mins + "m ago";
     var hours = Math.floor(mins / 60);
-    return hours + "h " + (mins % 60) + "m ago";
+    if (hours < 48) return hours + "h " + (mins % 60) + "m ago";
+    var days = Math.floor(hours / 24);
+    return days + "d " + (hours % 24) + "h ago";
+}
+
+function formatLastUpdated(tsMs, nowMs) {
+    if (!tsMs || tsMs <= 0) return "Never";
+    var now = nowMs || Date.now();
+    var d = new Date(tsMs);
+    var n = new Date(now);
+    var months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    var h = d.getHours();
+    var ampm = h >= 12 ? "PM" : "AM";
+    var h12 = h % 12;
+    if (h12 === 0) h12 = 12;
+    var mm = d.getMinutes() < 10 ? ("0" + d.getMinutes()) : String(d.getMinutes());
+    var timeStr = h12 + ":" + mm + " " + ampm;
+    var sameDay = d.getFullYear() === n.getFullYear()
+        && d.getMonth() === n.getMonth()
+        && d.getDate() === n.getDate();
+    var stamp = sameDay ? timeStr : (months[d.getMonth()] + " " + d.getDate() + ", " + timeStr);
+    return stamp + " (" + formatRelativeAge(tsMs, now) + ")";
+}
+
+function isNetworkError(errText, timedOut) {
+    if (timedOut) return true;
+    var s = String(errText || "").toLowerCase();
+    if (!s) return false;
+    var patterns = [
+        "no such host",
+        "network is unreachable",
+        "host is unreachable",
+        "temporary failure in name resolution",
+        "name or service not known",
+        "dial tcp",
+        "connection refused",
+        "connection reset",
+        "no route to host",
+        "i/o timeout",
+        "context deadline exceeded",
+        "dns",
+        "offline",
+        "unavailable",
+        "could not resolve",
+        "tls handshake timeout"
+    ];
+    for (var i = 0; i < patterns.length; i++) {
+        if (s.indexOf(patterns[i]) >= 0) return true;
+    }
+    return false;
+}
+
+function buildConnectivityCheckCommand(token) {
+    var tag = String(token || Date.now()).replace(/[^a-zA-Z0-9_-]/g, "");
+    var lines = [
+        "if command -v nmcli >/dev/null 2>&1; then",
+        "  st=\"$(nmcli -t -f STATE,CONNECTIVITY general status 2>/dev/null || true)\"",
+        "  case \"$st\" in",
+        "    *\":full\") echo \"online\"; exit 0 ;;",
+        "    \"disconnected:\"*|*\":none\"|*\":portal\"|*\":limited\")",
+        "      if command -v curl >/dev/null 2>&1 && curl -fsI --connect-timeout 3 --max-time 4 https://antigravity.google >/dev/null 2>&1; then",
+        "        echo \"online\"; exit 0",
+        "      fi",
+        "      echo \"offline\"; exit 0",
+        "      ;;",
+        "  esac",
+        "fi",
+        "if command -v curl >/dev/null 2>&1 && curl -fsI --connect-timeout 3 --max-time 4 https://antigravity.google >/dev/null 2>&1; then",
+        "  echo \"online\"",
+        "elif command -v getent >/dev/null 2>&1 && getent ahosts antigravity.google >/dev/null 2>&1; then",
+        "  echo \"online\"",
+        "else",
+        "  echo \"offline\"",
+        "fi # agy-net-" + tag
+    ];
+    return lines.join("\n");
 }
 
 function formatInterval(intervalSec) {
@@ -335,6 +410,63 @@ function summarizeGroups(groups) {
     };
 }
 
+// Precomputed 64-column cumulative horizontal ink-area distribution for icons/antigravity.svg
+// Maps normalized x in [0, 1] -> fraction of visible icon alpha area to the left of x.
+var ANTIGRAVITY_INK_CDF = [
+    0, 0, 0, 0, 0.0015, 0.005, 0.0096, 0.0151,
+    0.0214, 0.0286, 0.0366, 0.0456, 0.0559, 0.0676, 0.081, 0.0962,
+    0.1132, 0.1321, 0.1527, 0.1746, 0.1978, 0.2219, 0.2465, 0.2714,
+    0.2964, 0.3215, 0.3466, 0.3717, 0.3969, 0.4222, 0.4475, 0.4728,
+    0.4981, 0.5235, 0.5488, 0.5741, 0.5993, 0.6246, 0.6497, 0.6748,
+    0.6999, 0.725, 0.7499, 0.7745, 0.7987, 0.8221, 0.8442, 0.8651,
+    0.8843, 0.9017, 0.9171, 0.9308, 0.9428, 0.9533, 0.9626, 0.9708,
+    0.9781, 0.9845, 0.9902, 0.9949, 0.9985, 1, 1, 1, 1
+];
+
+function computeInkCdfFromRgba(rgba, width, height) {
+    if (!rgba || width <= 0 || height <= 0) return null;
+    var colInk = new Array(width);
+    var total = 0;
+    for (var x = 0; x < width; x++) {
+        var sum = 0;
+        for (var y = 0; y < height; y++) {
+            sum += rgba[(y * width + x) * 4 + 3];
+        }
+        colInk[x] = sum;
+        total += sum;
+    }
+    if (total <= 0) return null;
+
+    var cdf = new Array(width + 1);
+    cdf[0] = 0;
+    var acc = 0;
+    for (var i = 0; i < width; i++) {
+        acc += colInk[i];
+        cdf[i + 1] = acc / total;
+    }
+    cdf[width] = 1.0;
+    return cdf;
+}
+
+function mapFractionByInkCdf(fraction, cdf) {
+    var f = clamp01(fraction);
+    if (f <= 0) return 0;
+    if (f >= 1) return 1;
+    if (!cdf || cdf.length < 2) {
+        return 0.04 + f * 0.92;
+    }
+    var cols = cdf.length - 1;
+    for (var i = 1; i <= cols; i++) {
+        if (cdf[i] >= f) {
+            var prev = cdf[i - 1];
+            var span = cdf[i] - prev;
+            var sub = span > 0 ? (f - prev) / span : 0;
+            return clamp01((i - 1 + sub) / cols);
+        }
+    }
+    return 1;
+}
+
 function snapIconSize(shortSide, steps) {
     var s = Math.floor(shortSide || 22);
     if (!Array.isArray(steps) || steps.length === 0) return Math.max(16, s);
@@ -400,4 +532,44 @@ function buildShellCommand(agyCommand) {
     // Quote single quotes safely and ensure ~/.local/bin is in PATH for GUI session environments
     var escaped = "'" + cmd.replace(/'/g, "'\\''") + "'";
     return "PATH=\"$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin:$PATH\" " + escaped + " usage --json";
+}
+
+function buildOpenTerminalCommand(token) {
+    var tag = String(token || Date.now()).replace(/[^a-zA-Z0-9_-]/g, "");
+    var lines = [
+        "export PATH=\"$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin:$PATH\"",
+        "cd \"$HOME\" 2>/dev/null || true",
+        "SHELL_BIN=\"$(command -v bash || command -v sh)\"",
+        "AGY_RUN='export PATH=\"$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/bin:/bin:$PATH\"; agy; rc=$?; if [ \"$rc\" -ne 0 ]; then echo; printf \"agy exited with status %s. Press Enter to close... \" \"$rc\"; read -r _; fi'",
+        "launch() { if command -v setsid >/dev/null 2>&1; then setsid -f \"$@\" >/dev/null 2>&1 </dev/null; else nohup \"$@\" >/dev/null 2>&1 </dev/null & fi; }",
+        "TERM_APP=\"$(kreadconfig6 --file kdeglobals --group General --key TerminalApplication 2>/dev/null || true)\"",
+        "TERM_APP=\"${TERM_APP%% *}\"",
+        "if [ -n \"$TERM_APP\" ] && command -v \"$TERM_APP\" >/dev/null 2>&1; then",
+        "  case \"$TERM_APP\" in",
+        "    konsole) launch konsole --workdir \"$HOME\" -e \"$SHELL_BIN\" -lc \"$AGY_RUN\" ;;",
+        "    wezterm) launch wezterm start --cwd \"$HOME\" -- \"$SHELL_BIN\" -lc \"$AGY_RUN\" ;;",
+        "    gnome-terminal|ptyxis) launch \"$TERM_APP\" -- \"$SHELL_BIN\" -lc \"$AGY_RUN\" ;;",
+        "    kitty) launch kitty --directory \"$HOME\" \"$SHELL_BIN\" -lc \"$AGY_RUN\" ;;",
+        "    alacritty) launch alacritty --working-directory \"$HOME\" -e \"$SHELL_BIN\" -lc \"$AGY_RUN\" ;;",
+        "    *) launch \"$TERM_APP\" -e \"$SHELL_BIN\" -lc \"$AGY_RUN\" ;;",
+        "  esac",
+        "elif command -v konsole >/dev/null 2>&1; then",
+        "  launch konsole --workdir \"$HOME\" -e \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "elif command -v xdg-terminal-exec >/dev/null 2>&1; then",
+        "  launch xdg-terminal-exec \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "elif command -v kitty >/dev/null 2>&1; then",
+        "  launch kitty --directory \"$HOME\" \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "elif command -v alacritty >/dev/null 2>&1; then",
+        "  launch alacritty --working-directory \"$HOME\" -e \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "elif command -v ghostty >/dev/null 2>&1; then",
+        "  launch ghostty -e \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "elif command -v ptyxis >/dev/null 2>&1; then",
+        "  launch ptyxis -- \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "elif command -v xterm >/dev/null 2>&1; then",
+        "  launch xterm -e \"$SHELL_BIN\" -lc \"$AGY_RUN\"",
+        "else",
+        "  exit 127",
+        "fi # agy-term-" + tag
+    ];
+    return lines.join("\n");
 }

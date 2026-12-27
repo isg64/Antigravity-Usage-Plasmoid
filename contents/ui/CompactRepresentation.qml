@@ -48,6 +48,7 @@ Item {
         }
     }
 
+    readonly property bool isOffline: compactRoot.plasmoidItem && compactRoot.plasmoidItem.isOnline === false
     readonly property bool hasData: compactRoot.plasmoidItem.hasData
     readonly property real lowestFraction: compactRoot.plasmoidItem.lowestFraction
     readonly property real iconFillFraction: (compactRoot.plasmoidItem && compactRoot.plasmoidItem.iconFillFraction !== undefined)
@@ -61,26 +62,114 @@ Item {
     readonly property color panelBarStatusColor: Logic.quotaColor(panelBarFraction, false)
     readonly property bool iconDrainEffect: compactRoot.plasmoidItem.iconDrainEffect !== undefined
         ? compactRoot.plasmoidItem.iconDrainEffect : true
-    readonly property bool drainActive: iconDrainEffect && hasData
+    readonly property bool drainActive: iconDrainEffect && hasData && !isOffline
     readonly property bool showBar: compactRoot.plasmoidItem.showPanelIndicator && hasData && compactRoot.shortSide >= 18
     readonly property bool showBadge: compactRoot.plasmoidItem.showPanelPercentage
         && hasData
+        && !isOffline
         && compactRoot.iconSize >= Kirigami.Units.iconSizes.smallMedium
 
     readonly property bool useFallbackSvg: !themeIconProbe.valid && compactRoot.iconName === "antigravity"
     readonly property var resolvedIconSource: useFallbackSvg ? Qt.resolvedUrl("icons/antigravity.svg") : compactRoot.iconName
+    readonly property string iconSampleKey: String(compactRoot.resolvedIconSource) + "|" + (compactRoot.useFallbackSvg ? "1" : "0")
     readonly property bool tintLowQuota: compactRoot.iconName === "antigravity"
         && compactRoot.drainActive
         && Logic.clamp01(compactRoot.iconFillFraction) < Logic.GOOD_THRESHOLD
 
+    property var sampledIconCdf: null
+    property string sampledIconKey: ""
+    property int sampleRetries: 0
+    readonly property var activeIconCdf: compactRoot.sampledIconCdf
+        ? compactRoot.sampledIconCdf
+        : (compactRoot.iconName === "antigravity" ? Logic.ANTIGRAVITY_INK_CDF : null)
+
     readonly property real drainFillWidth: {
+        const w = iconContainer.width;
+        if (w <= 0) return 0;
         const f = Logic.clamp01(compactRoot.iconFillFraction);
-        if (f <= 0) return 0;
-        if (f >= 1) return iconContainer.width;
-        // Trim transparent left/right SVG margins so high percentages visibly drain immediately
-        const pad = compactRoot.iconName === "antigravity" ? 0.06 : 0.04;
-        const mapped = pad + f * (1.0 - 2.0 * pad);
-        return Math.round(iconContainer.width * mapped);
+        if (f <= 0.001) return 0;
+        if (f >= 0.999) return w;
+        const mapped = Logic.mapFractionByInkCdf(f, compactRoot.activeIconCdf);
+        return Math.max(1, Math.min(w - 1, Math.round(w * mapped)));
+    }
+
+    function scheduleIconSample() {
+        if (!compactRoot.drainActive) return;
+        if (compactRoot.sampledIconKey === compactRoot.iconSampleKey && compactRoot.sampledIconCdf) return;
+        compactRoot.sampleRetries = 0;
+        iconSampleTimer.restart();
+    }
+
+    onIconSampleKeyChanged: {
+        compactRoot.sampledIconCdf = null;
+        compactRoot.sampledIconKey = "";
+        compactRoot.scheduleIconSample();
+    }
+    onDrainActiveChanged: compactRoot.scheduleIconSample()
+    Component.onCompleted: compactRoot.scheduleIconSample()
+
+    Timer {
+        id: iconSampleTimer
+        interval: 120
+        repeat: false
+        onTriggered: {
+            if (!compactRoot.drainActive || !baseIcon.valid || baseIcon.width <= 0 || baseIcon.height <= 0) {
+                if (compactRoot.sampleRetries < 3) {
+                    compactRoot.sampleRetries++;
+                    interval = 300;
+                    restart();
+                }
+                return;
+            }
+            const targetKey = compactRoot.iconSampleKey;
+            baseIcon.grabToImage(function(result) {
+                if (!result || !result.url || targetKey !== compactRoot.iconSampleKey) {
+                    return;
+                }
+                cdfGrabImage.pendingKey = targetKey;
+                cdfGrabImage.source = result.url;
+            }, Qt.size(64, 64));
+        }
+    }
+
+    Image {
+        id: cdfGrabImage
+        width: 64
+        height: 64
+        visible: false
+        property string pendingKey: ""
+        onStatusChanged: {
+            if (status === Image.Ready && pendingKey !== "") {
+                cdfSampler.requestPaint();
+            }
+        }
+    }
+
+    Canvas {
+        id: cdfSampler
+        width: 64
+        height: 64
+        visible: false
+        onPaint: {
+            if (cdfGrabImage.status !== Image.Ready || cdfGrabImage.pendingKey === "") return;
+            const key = cdfGrabImage.pendingKey;
+            const ctx = getContext("2d");
+            ctx.clearRect(0, 0, width, height);
+            ctx.drawImage(cdfGrabImage, 0, 0, width, height);
+            const imgData = ctx.getImageData(0, 0, width, height).data;
+            const cdf = Logic.computeInkCdfFromRgba(imgData, width, height);
+            cdfGrabImage.pendingKey = "";
+            cdfGrabImage.source = "";
+            if (key !== compactRoot.iconSampleKey) return;
+            if (cdf) {
+                compactRoot.sampledIconCdf = cdf;
+                compactRoot.sampledIconKey = key;
+            } else if (compactRoot.sampleRetries < 3) {
+                compactRoot.sampleRetries++;
+                iconSampleTimer.interval = 300;
+                iconSampleTimer.restart();
+            }
+        }
     }
 
     // Probe whether the configured icon resolves in the current theme; fall back to bundled SVG for "antigravity"
@@ -100,15 +189,21 @@ Item {
         width: compactRoot.iconSize
         height: compactRoot.iconSize
 
-        // Base layer: dimmed depleted silhouette when drainActive, or normal full icon when drain is off
+        // Base layer: grayed-out when offline (matching KDE Wi-Fi icon), dimmed silhouette when drainActive, or full icon
         Kirigami.Icon {
             id: baseIcon
             anchors.fill: parent
             source: compactRoot.resolvedIconSource
-            isMask: compactRoot.useFallbackSvg
-            color: Kirigami.Theme.textColor
-            active: !compactRoot.drainActive && mouseArea.containsMouse
+            isMask: compactRoot.useFallbackSvg || compactRoot.isOffline
+            color: compactRoot.isOffline ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.textColor
+            active: !compactRoot.drainActive && !compactRoot.isOffline && mouseArea.containsMouse
+            onValidChanged: {
+                if (valid) compactRoot.scheduleIconSample();
+            }
             opacity: {
+                if (compactRoot.isOffline) {
+                    return 0.45;
+                }
                 if (compactRoot.drainActive) {
                     return 0.28;
                 }
@@ -167,8 +262,22 @@ Item {
             anchors.bottom: parent.bottom
             width: Math.round(parent.width * Logic.clamp01(compactRoot.panelBarFraction))
             radius: parent.radius
-            color: compactRoot.panelBarStatusColor
+            color: compactRoot.isOffline ? Kirigami.Theme.disabledTextColor : compactRoot.panelBarStatusColor
+            opacity: compactRoot.isOffline ? 0.45 : 1.0
         }
+    }
+
+    // Offline "X" emblem in the bottom-right corner matching KDE's default Wi-Fi plasmoid
+    Kirigami.Icon {
+        id: offlineXEmblem
+        visible: compactRoot.isOffline
+        source: Qt.resolvedUrl("icons/offline-x.svg")
+        isMask: true
+        color: Kirigami.Theme.negativeTextColor
+        width: Math.max(8, Math.round(compactRoot.iconSize * 0.36))
+        height: width
+        anchors.right: iconContainer.right
+        anchors.bottom: iconContainer.bottom
     }
 
     // Optional percentage badge at bottom-right (compact scale, system theme colors)
@@ -197,9 +306,10 @@ Item {
         }
     }
 
-    // Error emblem when no cached data is available and CLI failed
+    // Error emblem when online, no cached data is available, and CLI failed
     Kirigami.Icon {
-        visible: !compactRoot.hasData
+        visible: !compactRoot.isOffline
+            && !compactRoot.hasData
             && !compactRoot.plasmoidItem.isFetching
             && compactRoot.plasmoidItem.lastError !== ""
         source: "emblem-warning"
@@ -209,9 +319,9 @@ Item {
         anchors.bottom: iconContainer.bottom
     }
 
-    // Spinner only when cold-loading with no cached bars yet
+    // Spinner only when online and cold-loading with no cached bars yet
     PlasmaComponents.BusyIndicator {
-        visible: !compactRoot.hasData && compactRoot.plasmoidItem.isFetching
+        visible: !compactRoot.isOffline && !compactRoot.hasData && compactRoot.plasmoidItem.isFetching
         running: visible
         anchors.centerIn: iconContainer
         width: Math.round(compactRoot.iconSize * 0.8)

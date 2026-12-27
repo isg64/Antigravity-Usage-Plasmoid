@@ -434,7 +434,8 @@ Kirigami.FormLayout {
         Kirigami.FormData.label: i18n("Bar style:")
         Layout.fillWidth: true
         model: [
-            i18n("Segmented CLI blocks ([██░░])"),
+            i18n("Default CLI bar ([████░░])"),
+            i18n("Segmented CLI blocks ([█ █ ░ ░])"),
             i18n("Unicode terminal glyphs (█ / ░)")
         ]
     }
